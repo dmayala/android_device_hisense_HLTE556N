@@ -1,0 +1,13 @@
+android_device_hisense_HLTE556N (branch public)
+Copyright 2026 dmayala
+
+TWRP device tree, Apache-2.0 (LICENSE). NOT covered by that licence and kept
+as in the existing public device tree: prebuilt/kernel (Hisense kernel binary),
+prebuilt/dtb.img, prebuilt/dtbo.img (device trees), prebuilt/libhmct_epd.so
+(Hisense E Ink library), recovery/root/**/*.so (Qualcomm/Hisense HALs) and
+recovery/root/system/etc/hmct_epd_poweroff.png (stock power-off image). These are
+Hisense/Qualcomm property, extracted from the stock firmware.
+
+This repository contains no Hisense or Qualcomm firmware unless listed above.
+Device firmware, vendor binaries and the E Ink waveform are extracted by the
+user from their own phone and are not redistributed here.
