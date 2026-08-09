@@ -75,8 +75,9 @@ BOARD_MKBOOTIMG_ARGS += --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 BOARD_KERNEL_IMAGE_NAME := Image
 
 # Kernel - prebuilt [MEASURED]
-# boot.img and recovery.img ship the IDENTICAL kernel (both 15,050,789 bytes),
-# so no kernel source is required.
+# kernel, dtb.img and dtbo.img are extracted from the DEVICE's own recovery_b
+# (kernel 15,047,394 bytes). Do not use the stock package's images -- the
+# device runs a different build despite reporting the same version prop.
 TARGET_FORCE_PREBUILT_KERNEL := true
 ifeq ($(TARGET_FORCE_PREBUILT_KERNEL),true)
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/kernel
@@ -85,6 +86,20 @@ BOARD_MKBOOTIMG_ARGS += --dtb $(TARGET_PREBUILT_DTB)
 BOARD_INCLUDE_DTB_IN_BOOTIMG :=
 BOARD_PREBUILT_DTBOIMAGE := $(DEVICE_PATH)/prebuilt/dtbo.img
 BOARD_KERNEL_SEPARATED_DTBO :=
+
+# Embed the recovery DTBO in the recovery image.
+#
+# WHY: builds 1 and 2 both produced images with `recovery_dtbo: size=0`, while
+# the device's own stock recovery_b has size=88722 at offset 26202112. Setting
+# BOARD_PREBUILT_DTBOIMAGE alone is NOT enough -- it builds dtbo.img as a
+# separate artifact and never passes it to mkbootimg, so the overlays that
+# adapt the device tree to this hardware were simply absent. Both of those
+# builds failed to boot with no splash and no adb, which is exactly how a
+# kernel with a mismatched device tree dies.
+#
+# Verify after building:
+#   dd if=recovery.img bs=1 skip=1632 count=4 | od -A none -t u4   # must be 88722
+BOARD_MKBOOTIMG_ARGS += --recovery_dtbo $(BOARD_PREBUILT_DTBOIMAGE)
 endif
 
 # Partitions [MEASURED]
@@ -127,6 +142,9 @@ BOARD_AVB_MAKE_VBMETA_IMAGE_ARGS += --flags 3
 PLATFORM_SECURITY_PATCH := 2099-12-31
 VENDOR_SECURITY_PATCH := 2099-12-31
 PLATFORM_VERSION := 16.1.0
+# build/make validates PLATFORM_VERSION against the known-version list; without
+# this it can reject the 16.1.0 anti-rollback value outright.
+PLATFORM_VERSION_LAST_STABLE := $(PLATFORM_VERSION)
 
 # TWRP Configuration
 TW_THEME := portrait_hdpi
@@ -149,3 +167,19 @@ TW_DEFAULT_BRIGHTNESS := 200
 # failure is visible in the log; the SD card is the intended working medium.
 TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
+
+# MUST be set explicitly alongside TW_INCLUDE_CRYPTO.
+#
+# bootable/recovery/Android.mk has two separate conditionals:
+#   ifneq ($(TW_INCLUDE_LIBRESETPROP),)      -> LINKS the binary against it
+#   ifeq  ($(TW_INCLUDE_LIBRESETPROP), true) -> INSTALLS it (TWRP_REQUIRED_MODULES)
+#
+# TW_INCLUDE_CRYPTO enables the first but not reliably the second, so build 3
+# produced a recovery binary linked against a library that was never packaged:
+#   CANNOT LINK EXECUTABLE "/system/bin/recovery":
+#   library "libresetprop.so" not found: needed by main executable
+# The GUI therefore never started -- blank screen, while adb still worked
+# because adbd is a separate process. libresetprop.so was built and installed
+# to out/.../system/lib64/ but never to out/.../recovery/root/system/lib64/.
+TW_INCLUDE_LIBRESETPROP := true
+TW_INCLUDE_RESETPROP := true
