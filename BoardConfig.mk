@@ -148,6 +148,15 @@ PLATFORM_VERSION_LAST_STABLE := $(PLATFORM_VERSION)
 
 # TWRP Configuration
 TW_THEME := portrait_hdpi
+
+# The monochrome E Ink theme lives in the bootable/recovery FORK, as
+# gui/theme/portrait_hdpi (plus gui/theme/common/portrait.xml), NOT here.
+#
+# TW_CUSTOM_THEME cannot be used: its implementation copies exactly one FILE
+# (copyCustomTheme -> copyFile with path.Base), so pointing it at a directory
+# silently leaves the stock theme installed. Verified on-device by md5 --
+# /twres/images/*.png still matched stock after a build with TW_CUSTOM_THEME set.
+
 TW_EXTRA_LANGUAGES := true
 TW_INPUT_BLACKLIST := "hbtp_vm"
 
@@ -174,11 +183,47 @@ TW_BRIGHTNESS_PATH := /sys/class/backlight/panel0-backlight/brightness
 TW_MAX_BRIGHTNESS := 255
 TW_DEFAULT_BRIGHTNESS := 200
 
-# Crypto — expected to FAIL on this device (wrapped-key FBE + dm-default-key,
-# and stock recovery ships no keymaster/gatekeeper to lift). Left on so the
-# failure is visible in the log; the SD card is the intended working medium.
+# Crypto / /data decryption.
+#
+# Device config (measured from /vendor/build.prop):
+#   ro.crypto.volume.metadata.method=dm-default-key
+#   ro.crypto.dm_default_key.options_format.version=2
+#   ro.crypto.volume.filenames_mode=aes-256-cts
+#
+# The first attempt failed for a specific, fixable reason -- not because
+# decryption is impossible. From the recovery log:
+#   I:Separate manifest doesn't exist for 'android.hardware.keymaster'
+#   I:Keymaster_Ver::Unable to find vendor manifest ... and no default value set
+#   I:Keymaster_Ver::Using keymaster version '' for decryption
+#   Could not mount /data and unable to find crypto footer.
+# TWRP could not determine which keymaster HAL to start, so it fell back to
+# looking for an FDE crypto footer that does not exist on an FBE device.
+#
+# Fixes:
+#  1. TW_INCLUDE_FBE_METADATA_DECRYPT -- kept for clarity, but note it is a
+#     NO-OP: Android.mk adds -DTW_INCLUDE_FBE_METADATA_DECRYPT unconditionally
+#     inside `ifeq ($(TW_INCLUDE_CRYPTO), true)`, so the code was always built.
+#     The real blocker was the fstab (see below).
+#  2. keymaster_ver=4.0 set in recovery/root/init.recovery.qcom.rc. The device's
+#     own /vendor manifest declares
+#     android.hardware.keymaster@4.0::IKeymasterDevice/default, and
+#     partitionmanager.cpp falls back to this property (TW_KEYMASTER_VERSION_PROP)
+#     when the manifest lookup fails.
+#
+# NOTE: both flags are consumed in bootable/recovery/Android.mk (Make), NOT via
+# Soong, so they do NOT need a vendor/twrp EXPORT_TO_SOONG entry.
+#
+#  3. THE ACTUAL BLOCKER: the crypto flags on /data in recovery.fstab.
+#     partition.cpp chooses the decryption path on `Key_Directory.empty()`.
+#     With no `keydirectory=` flag TWRP took the legacy FDE branch, looked for
+#     a crypto footer that cannot exist on an FBE device, and gave up. The
+#     flags now mirror the device's own /vendor/etc/fstab.default.
+#
+# TWRP does support hardware-wrapped keys -- partition.cpp parses
+# `metadata_encryption=aes-256-xts:wrappedkey_v0` and has a `wrappedkey` flag.
 TW_INCLUDE_CRYPTO := true
 TW_INCLUDE_CRYPTO_FBE := true
+TW_INCLUDE_FBE_METADATA_DECRYPT := true
 
 # MUST be set explicitly alongside TW_INCLUDE_CRYPTO.
 #
@@ -222,3 +267,31 @@ TW_INCLUDE_RESETPROP := true
 # in vendor/twrp/config/BoardConfigSoong.mk before trusting a build.
 RECOVERY_GRAPHICS_FORCE_SINGLE_BUFFER := true
 RECOVERY_GRAPHICS_FORCE_USE_LINELENGTH := true
+
+# libion for the recovery ramdisk -- shipped as a plain file under
+# recovery/root/system/lib64/, which is the ONLY mechanism that works here.
+#
+# Tried and failed, each verified by unpacking the built image:
+#   PRODUCT_PACKAGES += libion          -> installs the system variant only
+#   BUILD_PREBUILT module               -> collides with AOSP's rule for the
+#                                          same path ("overriding commands for
+#                                          target .../libion.so")
+#   TARGET_RECOVERY_DEVICE_MODULES      -> no effect
+#   PRODUCT_COPY_FILES                  -> rejected, ELF files are not allowed
+# recovery/root/ is copied verbatim into the ramdisk with no ELF check, which
+# is how init.recovery.qcom.rc and rebootsystem.sh get there.
+#
+# Needed by the vendor keymaster HAL; without it both HALs sit in
+# init.svc=restarting, /data cannot decrypt, AND the constant respawning
+# starves the E Ink TCON and corrupts the display.
+
+# NOTE: TW_SKIP_ADDITIONAL_FSTAB must stay OFF.
+#
+# It was added to stop a decrypt that hung TWRP forever. That hang is now fixed
+# at source (qseecomd + the fscrypt session keyring), and the additional fstab
+# is where the crypto config actually comes from -- /etc/twrp.fstab carries no
+# keydirectory=, so skipping the vendor fstab would break decryption entirely.
+#
+# The old hang symptom, for reference:
+#   Using additional fstab for decryption /etc/additional.fstab   <- last log line
+#   recovery <pid> futex_wait_queue_me                            <- blocked

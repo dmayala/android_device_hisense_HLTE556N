@@ -57,3 +57,30 @@ PRODUCT_PACKAGES += \
 # satisfied at runtime inside the recovery ramdisk, not at build time).
 PRODUCT_PACKAGES += \
     libhmct_epd
+
+# BCB-clearing hook for "Reboot System" from the TWRP UI.
+#
+# TWRP's rb_system path calls /system/bin/rebootsystem.sh but never clears the
+# bootloader control block itself, so `boot-recovery` survives and the device
+# boots straight back into recovery. Copied explicitly as well as via
+# recovery/root/ so it cannot be missed. Shell script, not an ELF, so
+# PRODUCT_COPY_FILES is fine here.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/recovery/root/system/bin/rebootsystem.sh:$(TARGET_COPY_OUT_RECOVERY)/root/system/bin/rebootsystem.sh
+
+# libion is required by the vendor keymaster HAL and is NOT in TWRP's ramdisk
+# (stock recovery's ramdisk does ship it). Without it the HAL cannot start:
+#   CANNOT LINK EXECUTABLE ".../android.hardware.keymaster@4.1-service-qti":
+#   library "libion.so" not found: needed by /vendor/lib64/libkeymasterdeviceutils.so
+# and keystore2 then crash-loops, so /data never decrypts. Verified live on
+# device: pushing libion.so let the HAL start and keystore2 go from
+# "restarting" to "running".
+
+# NOTE on libion above: it must come from AOSP, NOT a prebuilt in this tree.
+# Shipping our own copy collides with AOSP's recovery variant of the same
+# module and breaks the build:
+#   error: overriding commands for target
+#   '.../recovery/root/system/lib64/libion.so'
+# That collision also proves AOSP installs it into the recovery ramdisk here.
+# Still VERIFY the file is present in the built image before flashing -- an
+# earlier build listed the package and shipped without it.
