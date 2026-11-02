@@ -31,6 +31,9 @@ on init
     # Ramdisk capability marker; installers check this BEFORE requesting a reset.
     setprop ro.twrp.a9.los24_vendor 1
     setprop ro.twrp.a9.crypto self
+    setprop ro.twrp.a9.usb_deadline 180
+    setprop ro.twrp.a9.crypto_diagnostics r49
+    setprop ro.twrp.a9.rom_props r50
 
 on property:ro.boot.usbcontroller=*
     setprop sys.usb.controller ${ro.boot.usbcontroller}
@@ -58,25 +61,27 @@ on init
 # /system/lib64/hw; the isolated linker namespace refuses slot-vendor modules.
 # Keep executables under system/bin: mkbootfs fs_config assigns other paths
 # 0644 regardless of their git executable bit. Libraries stay in a9-crypto/lib64.
-service vendor.keymaster-4-1 /system/bin/a9-crypto/hw/android.hardware.keymaster@4.1-service-qti
+service vendor.keymaster-4-1 /system/bin/a9-crypto/launcher keymaster /system/bin/a9-crypto/hw/android.hardware.keymaster@4.1-service-qti
     class early_hal
     disabled
     user root
     group root system drmrpc
     seclabel u:r:recovery:s0
+    namespace mnt
     setenv LD_LIBRARY_PATH /system/a9-crypto/lib64:/system/lib64
     setenv LD_CONFIG_FILE /system/etc/a9-crypto.ld.config.txt
-    setenv LD_PRELOAD /system/a9-crypto/lib64/liba9_crypto_paths.so
+    setenv LD_PRELOAD /system/lib64/liba9_crypto_diagnostics.so:/system/a9-crypto/lib64/liba9_crypto_paths.so
 
-service gatekeeper-1-0 /system/bin/a9-crypto/hw/android.hardware.gatekeeper@1.0-service-qti
+service gatekeeper-1-0 /system/bin/a9-crypto/launcher gatekeeper /system/bin/a9-crypto/hw/android.hardware.gatekeeper@1.0-service-qti
     class early_hal
     disabled
     user root
     group root system
     seclabel u:r:recovery:s0
+    namespace mnt
     setenv LD_LIBRARY_PATH /system/a9-crypto/lib64:/system/lib64
     setenv LD_CONFIG_FILE /system/etc/a9-crypto.ld.config.txt
-    setenv LD_PRELOAD /system/a9-crypto/lib64/liba9_crypto_paths.so
+    setenv LD_PRELOAD /system/lib64/liba9_crypto_diagnostics.so:/system/a9-crypto/lib64/liba9_crypto_paths.so
 
 # qseecomd dlopens its listener libraries before it publishes
 # vendor.sys.listeners.registered. Include those modules as well as DT_NEEDED.
@@ -88,10 +93,20 @@ service vendor.qseecomd /system/bin/a9-crypto/qseecomd
     seclabel u:r:recovery:s0
     setenv LD_LIBRARY_PATH /system/a9-crypto/lib64:/system/lib64
     setenv LD_CONFIG_FILE /system/etc/a9-crypto.ld.config.txt
+    setenv LD_PRELOAD /system/lib64/liba9_crypto_diagnostics.so
 
 on property:fstab.additional=1
-    # Synchronous prep, then launch only when firmware and VINTF are ready.
-    exec_start a9-crypto-vintf
+    # crypto_ready orders the HALs; do not freeze init's USB/reboot action
+    # queue while a firmware mount or VINTF bind is in progress.
+    start a9-crypto-vintf
+    start a9-crypto-snapshot
+
+service a9-crypto-snapshot /system/bin/sh /system/bin/a9-crypto-snapshot.sh
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
 
 on property:twrp.a9.crypto_ready=1
     start vendor.qseecomd
@@ -106,13 +121,32 @@ service a9-crypto-vintf /system/bin/sh /system/bin/a9-crypto-vintf.sh
     group root
     seclabel u:r:recovery:s0
 
+# Independent of recovery, fstab, crypto and the default class. Once USB has
+# enumerated this one-shot exits, so later cable removal never reboots TWRP.
+on early-init
+    # Fastboot skips fstab.additional entirely. Install our view BEFORE
+    # hwservicemanager starts on init: the generated ramdisk fragments declare
+    # Health2.1 but its services are disabled without lazy-start interfaces.
+    # R45's valid manifest otherwise makes fastbootd wait for health before USB.
+    # This binds only ramdisk paths; normal recovery repeats the bind after
+    # mounting the slot's vendor, which can cover this initial mount.
+    mount none /system/etc/a9-recovery-vintf /vendor/etc/vintf bind
+    start a9-usb-deadline
+
+service a9-usb-deadline /system/bin/sh /system/bin/a9-usb-deadline.sh
+    disabled
+    oneshot
+    user root
+    group root
+    seclabel u:r:recovery:s0
+
 # init.recovery.service.rc was imported before this file. Preserve its socket
 # and label; add only the recovery-local absent-service timeout shim.
 service recovery /system/bin/recovery
     override
     socket recovery stream 422 system system
     seclabel u:r:recovery:s0
-    setenv LD_PRELOAD /system/lib64/liba9_recovery_crypto_wait.so
+    setenv LD_PRELOAD /system/lib64/liba9_crypto_diagnostics.so:/system/lib64/liba9_recovery_crypto_wait.so
 
 # TWRP's ueventd never reads /vendor/ueventd.rc, so the TZ device nodes keep
 # their default 0600 root:root instead of stock's:
