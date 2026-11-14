@@ -14,6 +14,18 @@
 
 DEVICE_PATH := device/hisense/HLTE556N
 
+# A device-tree-only repack of R50 cannot fix its unchecked reboot hook.
+# Apply the shipped, pinned recovery-core patch and stage the queued static
+# RC1-F helper before a release build. Missing integration must fail the build.
+A9_CORE_PATCH_STATUS := $(shell python3 $(DEVICE_PATH)/recovery/tools/prepare-core.py --recovery bootable/recovery --check)
+ifneq ($(A9_CORE_PATCH_STATUS),A9_CORE_PATCH_READY)
+$(error Apply recovery/tools/prepare-core.py before building A9 release recovery)
+endif
+A9_OWNER_HELPER_STATUS := $(shell python3 $(DEVICE_PATH)/recovery/tools/stage-owner-helper.py --check)
+ifneq ($(A9_OWNER_HELPER_STATUS),A9_OWNER_HELPER_READY)
+$(error Stage the RC1-F static helper before building A9 release recovery)
+endif
+
 # For building with minimal manifest
 ALLOW_MISSING_DEPENDENCIES := true
 

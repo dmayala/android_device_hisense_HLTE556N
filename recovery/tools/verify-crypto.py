@@ -26,6 +26,7 @@ queue = [Path(x['ramdisk']) for x in inventory['files']]
 queue += [Path('system/lib64/liba9_recovery_crypto_wait.so')]
 queue += [Path('system/lib64/liba9_crypto_diagnostics.so')]
 queue += [Path('system/bin/a9-crypto/launcher')]
+queue += [Path('system/bin/a9-owner-lp')]
 seen = {}
 while queue:
     path = queue.pop(0)
@@ -48,6 +49,8 @@ while queue:
         resolved.append(str(found))
         queue.append(found)
     interpreter = re.search(r'Requesting program interpreter: (.*?)\]', text)
+    if str(path) == 'system/bin/a9-owner-lp':
+        assert not interpreter and not deps, 'owner helper must be static'
     if interpreter:
         queue.append(Path(interpreter[1].lstrip('/')))
     seen[str(path)] = {'sha256': hashlib.sha256(f.read_bytes()).hexdigest(), 'needed': resolved}
@@ -60,9 +63,25 @@ for entry in inventory['files']:
 # ramdisk. A root-only os.access(X_OK) check does not require all execute bits.
 for path in ('system/bin/sh', 'system/bin/linker64', 'system/bin/a9-crypto-vintf.sh',
              'system/bin/a9-crypto-snapshot.sh', 'system/bin/a9-crypto-rom-props.sh',
+             'system/bin/a9-checkpoint-commit.sh', 'system/bin/a9-owner-lp',
              'system/bin/resetprop', 'system/bin/a9-crypto/launcher'):
     assert stat.S_IMODE((root / path).stat().st_mode) == 0o755, f'not 0755: {path}'
 rc = (root / 'init.recovery.qcom.rc').read_text()
+assert (root / 'system/etc/a9-recovery-release').read_text() == 'rc1i-1\n'
+for setting in ('ro.twrp.a9.release rc1i-1', 'ro.twrp.a9.checkpoint commit-v1',
+                'ro.twrp.a9.rom_props rc1i-1', 'ro.twrp.a9.usb_deadline off'):
+    assert 'setprop ' + setting in rc, 'release capability missing'
+assert 'start a9-usb-deadline' not in rc and 'service a9-usb-deadline' not in rc
+assert not (root / 'system/bin/a9-usb-deadline.sh').exists()
+assert seen['system/bin/a9-owner-lp']['sha256'] + '\n' == (root / 'system/etc/a9-owner-lp.sha256').read_text()
+recovery_bytes = (root / 'system/bin/recovery').read_bytes()
+assert b'twrp.a9.checkpoint_core' in recovery_bytes and b'/system/bin/sh /system/bin/a9-checkpoint-commit.sh' in recovery_bytes, 'unpatched recovery core; ramdisk-only R50 repack is insufficient'
+cache_rows = [r.split() for r in (root / 'system/etc/recovery.fstab').read_text().splitlines()
+              if r and not r.startswith('#') and len(r.split()) >= 5 and r.split()[1] == '/cache']
+assert len(cache_rows) == 1 and cache_rows[0][0] == '/dev/block/bootdevice/by-name/cache' and cache_rows[0][2] == 'ext4'
+twrp_cache = [r.split() for r in (root / 'system/etc/twrp.fstab').read_text().splitlines()
+              if r and not r.startswith('#') and r.split()[0] == '/cache']
+assert len(twrp_cache) == 1 and twrp_cache[0][1:3] == ['ext4', '/dev/block/bootdevice/by-name/cache']
 assert '/system/a9-crypto/bin/' not in rc, 'stale crypto service path'
 for entry in inventory['files']:
     if '/bin/' in entry['ramdisk']:

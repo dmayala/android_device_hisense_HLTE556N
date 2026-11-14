@@ -31,9 +31,11 @@ on init
     # Ramdisk capability marker; installers check this BEFORE requesting a reset.
     setprop ro.twrp.a9.los24_vendor 1
     setprop ro.twrp.a9.crypto self
-    setprop ro.twrp.a9.usb_deadline 180
+    setprop ro.twrp.a9.release rc1i-1
+    setprop ro.twrp.a9.checkpoint commit-v1
+    setprop ro.twrp.a9.usb_deadline off
     setprop ro.twrp.a9.crypto_diagnostics r49
-    setprop ro.twrp.a9.rom_props r50
+    setprop ro.twrp.a9.rom_props rc1i-1
 
 on property:ro.boot.usbcontroller=*
     setprop sys.usb.controller ${ro.boot.usbcontroller}
@@ -121,8 +123,8 @@ service a9-crypto-vintf /system/bin/sh /system/bin/a9-crypto-vintf.sh
     group root
     seclabel u:r:recovery:s0
 
-# Independent of recovery, fstab, crypto and the default class. Once USB has
-# enumerated this one-shot exits, so later cable removal never reboots TWRP.
+# Retain R48's USB/VINTF startup fix. Release recovery has no USB deadline:
+# an owner can use recovery with no host attached for as long as needed.
 on early-init
     # Fastboot skips fstab.additional entirely. Install our view BEFORE
     # hwservicemanager starts on init: the generated ramdisk fragments declare
@@ -131,14 +133,6 @@ on early-init
     # This binds only ramdisk paths; normal recovery repeats the bind after
     # mounting the slot's vendor, which can cover this initial mount.
     mount none /system/etc/a9-recovery-vintf /vendor/etc/vintf bind
-    start a9-usb-deadline
-
-service a9-usb-deadline /system/bin/sh /system/bin/a9-usb-deadline.sh
-    disabled
-    oneshot
-    user root
-    group root
-    seclabel u:r:recovery:s0
 
 # init.recovery.service.rc was imported before this file. Preserve its socket
 # and label; add only the recovery-local absent-service timeout shim.

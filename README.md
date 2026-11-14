@@ -3,7 +3,14 @@
 Unofficial TWRP for the **Hisense A9**, the 6.1" E Ink Android phone
 (`HLTE556N`, Snapdragon 662 / SM6115 `bengal`).
 
-**Status: working.** Boots, renders the full GUI on the E Ink panel, takes
+**RC1-I release profile, 2026-11-13:** version `rc1i-1` carries R50 self-crypto,
+Ink, bootctl/dmctl, exact selected-ROM discovery, physical Cache and the native
+checkpoint guard. It removes the R48 host-dependent reboot timer. New source
+and offline checks do not qualify a new recovery image on hardware. See
+[the release build instructions](recovery/RELEASE.md); they supersede the
+historical build defaults below. A ramdisk-only repack of R50 is insufficient.
+
+**Historical R50 image status: working.** Boots, renders the full GUI on the E Ink panel, takes
 touch input, decrypts `/data`, reaches fastbootd, and transfers files over MTP.
 All of it builds from this tree — nothing here is a hand-patched image.
 

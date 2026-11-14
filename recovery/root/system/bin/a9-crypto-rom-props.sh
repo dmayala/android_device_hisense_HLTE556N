@@ -5,6 +5,9 @@
 umask 077
 exec >> /tmp/a9-crypto-rom-props.log 2>&1
 setprop twrp.a9.crypto_rom_props preparing
+for key in slot release sdk security_patch vendor_patch; do
+    setprop "twrp.a9.rom.$key" '' || exit 1
+done
 base=/tmp/a9-crypto-rom
 sys=$base/system
 ven=$base/vendor
@@ -63,6 +66,7 @@ for path in "$ven/build.prop" "$ven/etc/build.prop"; do
 done
 [ -n "$system_prop" ] && [ -n "$vendor_prop" ] || fail build-prop-missing
 release=$(prop_from ro.build.version.release "$system_prop") || fail release-missing
+sdk=$(prop_from ro.build.version.sdk "$system_prop") || fail sdk-missing
 patch=$(prop_from ro.build.version.security_patch "$system_prop") || fail os-patch-missing
 # QTI reads this spelling. AOSP's version.security_patch is the fallback on
 # vendors that supply only that spelling. Reject conflicting aliases.
@@ -78,6 +82,7 @@ fi
 
 # Match QTI's numeric version input. No invented "new enough" fallback.
 echo "$release" | awk '/^[0-9]{1,2}(\.[0-9]{1,2})?(\.[0-9]{1,2})?$/ { ok=1 } END { exit !ok }' || fail release-invalid
+echo "$sdk" | awk '/^[0-9]{2}$/ && $0>=30 && $0<=99 {ok=1} END {exit !ok}' || fail sdk-invalid
 valid_date() {
     echo "$1" | awk '
         /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ {
@@ -104,5 +109,14 @@ set_exact ro.build.version.release "$release"
 set_exact ro.build.version.security_patch "$patch"
 set_exact ro.vendor.build.security_patch "$vendor_patch"
 set_exact ro.vendor.build.version.security_patch "$vendor_patch"
+publish_exact() {
+    setprop "twrp.a9.rom.$1" "$2" || fail publish
+    [ "$(getprop "twrp.a9.rom.$1")" = "$2" ] || fail publish-readback
+}
+publish_exact slot "$slot"
+publish_exact release "$release"
+publish_exact sdk "$sdk"
+publish_exact security_patch "$patch"
+publish_exact vendor_patch "$vendor_patch"
 echo "R50 slot=$slot release=$release os_patch=$patch vendor_patch=$vendor_patch"
 setprop twrp.a9.crypto_rom_props ready

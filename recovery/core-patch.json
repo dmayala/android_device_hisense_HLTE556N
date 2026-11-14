@@ -1,0 +1,22 @@
+{
+  "upstream_revision": "6ed6897769bdf3e92ce7a95c531e45fd037fe8ae",
+  "protocol": "A9_CHECKPOINT_GUARD_V1",
+  "files": {
+    "twrp-functions.cpp": {
+      "before": "e8861779c059485d06ee2eea57b30f73858c128c915047d1252bdd99f053b227",
+      "after": "3b67792192fc321a408d6a3228d44a884d60abfc7961331398b79a2f3c16d2c3"
+    },
+    "twrp-functions.hpp": {
+      "before": "2d850cc159d2a77d8d9b952d7268540fa620bc856e7e16ae92bf4e302564d369",
+      "after": "71f53854eacb1d43a5422c0330ff3dece7e9337b9c4326b6842dfe1054d6407c"
+    },
+    "partitionmanager.cpp": {
+      "before": "755538163751ee7e0c5a614e6016de0bf456a2f8f4f011c4089cf20f14e250d9",
+      "after": "9dac9aca32c59cd2b29f6e99c4e568e04e411ffd1271cafe80551e7cc583a111"
+    },
+    "twrp.cpp": {
+      "before": "1586274f35d325dac18308525dbf501bc79765fe638a70c53937cfad950969ca",
+      "after": "88ed206b774d0c2765333db6098cb3a413a699c32d6693aecb7f91cac9ee4e21"
+    }
+  }
+}

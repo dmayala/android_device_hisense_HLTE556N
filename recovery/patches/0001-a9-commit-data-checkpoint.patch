@@ -1,0 +1,73 @@
+Subject: [PATCH] A9: commit Data checkpoints before backup/restore handoff and reboot
+SPDX-License-Identifier: GPL-3.0-or-later
+
+--- a/twrp-functions.cpp
++++ b/twrp-functions.cpp
+@@ -610,11 +610,26 @@
+ 	}
+ }
+ 
++// A9_CHECKPOINT_GUARD_V1: recovery writes must survive an Android reboot.
++bool TWFunc::Commit_Data_Checkpoint()
++{
++	if (!Path_Exists("/system/etc/a9-recovery-release"))
++		return true;
++	if (Exec_Cmd("/system/bin/sh /system/bin/a9-checkpoint-commit.sh", false) != 0) {
++		gui_err("a9_checkpoint_failed=Data checkpoint commit failed. Stay in recovery.");
++		return false;
++	}
++	return true;
++}
++
+ // reboot: Reboot the system. Return -1 on error, no return on success
+ int TWFunc::tw_reboot(RebootCommand command)
+ {
+ 	DataManager::Flush();
+ 	Update_Log_File();
++
++	if (!Commit_Data_Checkpoint())
++		return -1;
+ 
+ 	// Always force a sync before we reboot
+ 	sync();
+--- a/twrp-functions.hpp
++++ b/twrp-functions.hpp
+@@ -82,6 +82,7 @@
+ 	static void GUI_Operation_Text(string Read_Value, string Partition_Name, string Default_Text); // Same as above but includes partition name
+ 	static void Update_Log_File(void);                                          // Writes the log to last_log
+ 	static void Update_Intent_File(string Intent);                              // Updates intent file
++	static bool Commit_Data_Checkpoint(); // A9: no unmount or slot-success side effect
+ 	static int tw_reboot(RebootCommand command);                                // Prepares the device for rebooting
+ 	static void check_and_run_script(const char* script_file, const char* display_name); // checks for the existence of a script, chmods it to 755, then runs it
+ 	static int removeDir(const string path, bool removeParent); //recursively remove a directory
+--- a/partitionmanager.cpp
++++ b/partitionmanager.cpp
+@@ -1269,6 +1269,8 @@
+ 		DataManager::SetValue(TW_BACKUP_AVG_FILE_RATE, file_bps);
+ 
+ 	gui_msg(Msg("total_backed_size=[{1} MB TOTAL BACKED UP]")(actual_backup_size));
++	if (!TWFunc::Commit_Data_Checkpoint())
++		return false;
+ 	Update_System_Details();
+ 	UnMount_Main_Partitions();
+ 	gui_msg(Msg(msg::kHighlight, "backup_completed=[BACKUP COMPLETED IN {1} SECONDS]")(total_time)); // the end
+@@ -1431,6 +1433,8 @@
+ 			end_pos = Restore_List.find(";", start_pos);
+ 		}
+ 	}
++	if (!TWFunc::Commit_Data_Checkpoint())
++		return false;
+ 	TWFunc::GUI_Operation_Text(TW_UPDATE_SYSTEM_DETAILS_TEXT, gui_parse_text("{@updating_system_details}"));
+ 	tw_set_default_metadata(Get_Android_Root_Path().c_str());
+ 	UnMount_By_Path(Get_Android_Root_Path(), false);
+--- a/twrp.cpp
++++ b/twrp.cpp
+@@ -373,6 +373,8 @@
+ 
+ 	property_set("ro.twrp.boot", "1");
+ 	property_set("ro.twrp.version", TW_VERSION_STR);
++	if (TWFunc::Path_Exists("/system/etc/a9-recovery-release"))
++		property_set("twrp.a9.checkpoint_core", "1");
+ 
+ #ifdef TARGET_OTA_ASSERT_DEVICE
+ 	property_set("ro.twrp.target.devices", TARGET_OTA_ASSERT_DEVICE);
