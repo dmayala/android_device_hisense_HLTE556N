@@ -22,23 +22,17 @@ The tool verifies four source file digests, refuses unknown/partially patched
 input, and accepts an already matching patched checkout. The patch is supplied
 under TWRP's GPL-3.0-or-later terms. It preserves the existing theme/E Ink code.
 
-Build the static AArch64 `a9-owner-lp` from the toolkit's
-`scripts/los24/owner-install/Android.bp`. Use the existing RC1-F build's actual
-result.json, which records its source revision, helper hash and successful
-native self-test. Stage that same helper for recovery and the install ZIP:
+`a9-owner-lp` (static AArch64) is built from source by the recovery build
+itself: `owner-lp/` (copied from the toolkit's `scripts/los24/owner-install/`)
+is pulled in by `PRODUCT_PACKAGES` in `device.mk`. Nothing is staged.
 
 ```sh
-python3 device/hisense/HLTE556N/recovery/tools/stage-owner-helper.py \
-  --helper helper-build/a9-owner-lp --receipt helper-build/result.json
 . build/envsetup.sh
 lunch twrp_HLTE556N-eng
 mka recoveryimage
 ```
 
-No private host path is compiled into the interface. The generated helper and
-its SHA256 stamp are ignored by git and excluded from the source snapshot.
-The build refuses to continue without both the applied core patch and staged
-helper. Bootctl, its BootControl HAL, dmctl and Toybox flock remain in recovery;
+No private host path is compiled into the interface. The build refuses to continue without the applied core patch. Bootctl, its BootControl HAL, dmctl and Toybox flock remain in recovery;
 there is no Android or fastboot slot-selector path in this profile.
 
 Use `recovery/tools/verify-crypto.py --ramdisk UNPACKED` on the actual built

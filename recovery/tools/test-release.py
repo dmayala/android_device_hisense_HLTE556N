@@ -178,42 +178,21 @@ umount() { echo unmount >> "$FIXTURE/calls"; }
                 self.assertEqual(hashes, {str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in (root / 'images').rglob('*') if p.is_file()})
 
     def staged_tree(self, root):
-        for name in ('recovery/tools','recovery/patches','recovery/root/system/bin','recovery/root/system/etc'):
+        for name in ('recovery/tools','recovery/patches'):
             (root / name).mkdir(parents=True)
         for name in ('BoardConfig.mk','recovery/core-patch.json','recovery/patches/0001-a9-commit-data-checkpoint.patch',
-                     'recovery/tools/prepare-core.py','recovery/tools/stage-owner-helper.py'):
+                     'recovery/tools/prepare-core.py'):
             shutil.copyfile(ROOT / name, root / name)
-        helper = root / 'helper'; raw = bytearray(120); raw[:6] = b'\x7fELF\x02\x01'
-        struct.pack_into('<H', raw, 18, 183); struct.pack_into('<Q', raw, 32, 64); struct.pack_into('<HH', raw, 54, 56, 1)
-        helper.write_bytes(raw)
-        receipt = root / 'receipt.json'; receipt.write_text(json.dumps(dict(source_commit='86439cb24cc649878a477112f4534209ea6f17c9',
-                         native_self_test='PASS',helper_sha256=hashlib.sha256(raw).hexdigest())))
-        return helper, receipt
 
-    def test_4_helper_staging_and_hash_refusal(self):
-        with tempfile.TemporaryDirectory(prefix='a9-stage-') as t:
-            root = Path(t); helper, receipt = self.staged_tree(root)
-            tool = root / 'recovery/tools/stage-owner-helper.py'
-            self.assertNotEqual(run(['python3', tool, '--check']).returncode, 0)
-            result = run(['python3', tool, '--helper', helper, '--receipt', receipt]); self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(run(['python3', tool, '--check']).returncode, 0)
-            (root / 'recovery/root/system/bin/a9-owner-lp').write_bytes(b'corrupt')
-            self.assertNotEqual(run(['python3', tool, '--check']).returncode, 0)
-            receipt.write_text('{}')
-            self.assertNotEqual(run(['python3', tool, '--helper', helper, '--receipt', receipt]).returncode, 0)
-
-    def test_5_build_requires_core_and_helper(self):
+    def test_5_build_requires_core(self):
         with tempfile.TemporaryDirectory(prefix='a9-make-') as t:
             root = Path(t); tree = root / 'device/hisense/HLTE556N'; tree.mkdir(parents=True)
-            helper, receipt = self.staged_tree(tree)
+            self.staged_tree(tree)
             core = root / 'bootable/recovery'; core_copy(core)
             (root / 'Makefile').write_text('include device/hisense/HLTE556N/BoardConfig.mk\nall:; @echo CONFIG_OK\n')
             env = dict(os.environ); env.pop('LD_LIBRARY_PATH', None)
             self.assertNotEqual(run([ARGS.make, '--no-print-directory'], cwd=root, env=env).returncode, 0)
             self.assertEqual(prepare(core, tree=tree).returncode, 0)
-            self.assertNotEqual(run([ARGS.make, '--no-print-directory'], cwd=root, env=env).returncode, 0)
-            result = run(['python3', tree / 'recovery/tools/stage-owner-helper.py', '--helper', helper, '--receipt', receipt])
-            self.assertEqual(result.returncode, 0, result.stderr)
             result = run([ARGS.make, '--no-print-directory'], cwd=root, env=env)
             self.assertEqual(result.returncode, 0, result.stderr); self.assertIn('CONFIG_OK', result.stdout)
         rc = (ROOT / 'recovery/root/init.recovery.qcom.rc').read_text()

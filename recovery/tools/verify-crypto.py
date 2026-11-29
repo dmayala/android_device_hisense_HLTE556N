@@ -73,7 +73,6 @@ for setting in ('ro.twrp.a9.release rc1i-1', 'ro.twrp.a9.checkpoint commit-v1',
     assert 'setprop ' + setting in rc, 'release capability missing'
 assert 'start a9-usb-deadline' not in rc and 'service a9-usb-deadline' not in rc
 assert not (root / 'system/bin/a9-usb-deadline.sh').exists()
-assert seen['system/bin/a9-owner-lp']['sha256'] + '\n' == (root / 'system/etc/a9-owner-lp.sha256').read_text()
 recovery_bytes = (root / 'system/bin/recovery').read_bytes()
 assert b'twrp.a9.checkpoint_core' in recovery_bytes and b'/system/bin/sh /system/bin/a9-checkpoint-commit.sh' in recovery_bytes, 'unpatched recovery core; ramdisk-only R50 repack is insufficient'
 cache_rows = [r.split() for r in (root / 'system/etc/recovery.fstab').read_text().splitlines()

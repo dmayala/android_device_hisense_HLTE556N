@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Static recovery helper for the RC1-F owner install. Built from source in the
+// TWRP tree and installed in the recovery ramdisk as /system/bin/a9-owner-lp.
+// Source copied from the toolkit's scripts/los24/owner-install/owner-lp.cpp.
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+// This tree's libcrypto has its static variant disabled (FIPS) and its non-FIPS
+// libcrypto_static is neither recovery-available nor visible to this module.
+// liblp only needs SHA256_Init/Update/Final, which sha256_shim.c provides
+// (verified against sha256sum by sha256_shim_test.c).
+cc_binary {
+    name: "a9-owner-lp",
+    srcs: ["owner-lp.cpp", "sha256_shim.c"],
+    recovery: true,
+    static_executable: true,
+    cpp_std: "c++20",
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+    cppflags: ["-fexceptions", "-DA9_LIBLP_NO_VALIDATE_SERIALIZE"],
+    static_libs: [
+        "liblp", "libbase", "liblog", "libcrypto_utils",
+        "libsparse", "libext4_utils", "libz", "libcutils",
+        "libc++fs",
+    ],
+    stl: "libc++_static",
+}

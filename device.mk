@@ -6,6 +6,11 @@
 #
 
 LOCAL_PATH := device/hisense/HLTE556N
+
+# Static owner-install helper, built from owner-lp/ into the recovery ramdisk.
+PRODUCT_SOONG_NAMESPACES += $(LOCAL_PATH)
+PRODUCT_PACKAGES += \
+    a9-owner-lp
 # A/B
 AB_OTA_POSTINSTALL_CONFIG += \
     RUN_POSTINSTALL_system=true \
