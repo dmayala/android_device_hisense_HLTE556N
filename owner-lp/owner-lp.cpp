@@ -18,7 +18,13 @@
 
 namespace lp = android::fs_mgr;
 namespace fs = std::filesystem;
-static void need(bool value) { if (!value) throw std::runtime_error("refused"); }
+// A refusal names the failed check by source line (no paths, no device data) so a
+// field report says which rule refused; the line is the only detail ever printed.
+static bool g_quiet = false;  // self-test only: expected refusals stay silent
+static void need_(bool value, int line) {
+    if (!value) { if (!g_quiet) std::cerr << "a9-owner-lp: check failed at owner-lp.cpp:" << line << "\n"; throw std::runtime_error("refused"); }
+}
+#define need(x) need_(static_cast<bool>(x), __LINE__)
 static uint64_t number(const std::string& value) {
     need(!value.empty() && value.size() < 19 &&
          value.find_first_not_of("0123456789") == std::string::npos);
@@ -66,7 +72,11 @@ static std::map<std::string, std::string> records(const lp::LpMetadata& m) {
     return result;
 }
 static void geometry(const lp::LpMetadata& m) {
-    need(m.geometry.metadata_slot_count == 2 && m.block_devices.size() == 1);
+    // Virtual A/B on Android 11+ ships metadata_slot_count == 3 (the stock A9 super
+    // and every layout measured on it); older A/B supers have 2. Slots 0 and 1 are
+    // the _a/_b views the installer reads and rewrites; a third slot is left alone.
+    need((m.geometry.metadata_slot_count == 2 || m.geometry.metadata_slot_count == 3) &&
+         m.block_devices.size() == 1);
     need(lp::GetBlockDevicePartitionName(m.block_devices[0]) == "super");
     need(m.block_devices[0].flags == 0);
     auto all = records(m);
@@ -89,7 +99,8 @@ static void geometry(const lp::LpMetadata& m) {
 }
 static std::unique_ptr<lp::LpMetadata> live(const std::string& super) {
     auto a = lp::ReadMetadata(super, 0), b = lp::ReadMetadata(super, 1);
-    need(a && b); geometry(*a); geometry(*b); need(serial(*a) == serial(*b)); return a;
+    need(a && b); geometry(*a); geometry(*b); need(serial(*a) == serial(*b));
+    return a;
 }
 static void preserved(const lp::LpMetadata& before, const lp::LpMetadata& after,
                       const std::string& suffix) {
@@ -115,8 +126,15 @@ static std::unique_ptr<lp::LpMetadata> candidate(const lp::LpMetadata& before,
     // are released. The source slot and its extents are never moved.
     builder->RemovePartition("product" + suffix);
     builder->RemovePartition("system_ext" + suffix);
-    auto s = builder->FindPartition("system" + suffix);
-    auto v = builder->FindPartition("vendor" + suffix); need(s && v);
+    auto find_or_add = [&](const std::string& base) {
+        auto p = builder->FindPartition(base + suffix);
+        // A factory Virtual A/B super lists the _b partitions with zero extents, but
+        // tolerate their absence: the destination group must exist either way.
+        if (!p) p = builder->AddPartition(base + suffix, "qti_dynamic_partitions" + suffix,
+                                          LP_PARTITION_ATTR_READONLY);
+        return p;
+    };
+    auto s = find_or_add("system"), v = find_or_add("vendor"); need(s && v);
     // Free destination extents in memory first: enough total space alone does
     // not prove either allocation order will succeed.
     need(builder->ResizePartition(s, 0) && builder->ResizePartition(v, 0));
@@ -217,10 +235,29 @@ static void selftest() {
         auto after = candidate(*original, s, 32 * 1024 * 1024, 16 * 1024 * 1024);
         preserved(*original, *after, s);
     }
-    bool refused = false;
+    bool refused = false; g_quiet = true;
     try { candidate(*original, "_a", 100 * 1024 * 1024, 16 * 1024 * 1024); }
     catch (const std::exception&) { refused = true; }
+    g_quiet = false;
     need(refused);
+    // Virtual A/B layout: 3 metadata slots accepted, empty _b partitions planned,
+    // and 1 or 4 slots refused.
+    for (uint32_t slots : {2u, 3u, 1u, 4u}) {
+        auto v = lp::MetadataBuilder::New(128 * 1024 * 1024, 65536, slots); need(bool(v));
+        need(v->AddGroup("qti_dynamic_partitions_a", 64 * 1024 * 1024));
+        need(v->AddGroup("qti_dynamic_partitions_b", 64 * 1024 * 1024));
+        for (const auto& base : {"system", "vendor", "product", "system_ext"}) {
+            auto pa = v->AddPartition(base + std::string("_a"), "qti_dynamic_partitions_a", LP_PARTITION_ATTR_READONLY);
+            need(pa && v->ResizePartition(pa, 8 * 1024 * 1024));
+            need(v->AddPartition(base + std::string("_b"), "qti_dynamic_partitions_b", LP_PARTITION_ATTR_READONLY) != nullptr);
+        }
+        auto exported = v->Export(); need(bool(exported));
+        bool ok = true; g_quiet = true;
+        try { geometry(*exported); } catch (const std::exception&) { ok = false; }
+        g_quiet = false;
+        need(ok == (slots == 2 || slots == 3));
+        if (ok) { auto after = candidate(*exported, "_b", 32 * 1024 * 1024, 16 * 1024 * 1024); preserved(*exported, *after, "_b"); }
+    }
     char scratch[] = "/tmp/a9-owner-lp-selftest.XXXXXX";
     need(mkdtemp(scratch) != nullptr);
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); } } cleanup{scratch};
@@ -230,7 +267,9 @@ static void selftest() {
     journal(session, "phase", "reset-consumed"); journal(session, "phase", "awaiting-initializer");
     std::ifstream phase(session / "phase"); std::string state; std::getline(phase, state);
     need(state == "awaiting-initializer");
-    bool duplicate = false; try { claim(session); } catch (const std::exception&) { duplicate = true; }
+    bool duplicate = false; g_quiet = true;
+    try { claim(session); } catch (const std::exception&) { duplicate = true; }
+    g_quiet = false;
     need(duplicate);
     auto metadata = cleanup.path / "metadata";
     fs::create_directories(metadata / "ota/snapshots"); idle(metadata);
@@ -239,7 +278,9 @@ static void selftest() {
     idle(metadata);
     for (const auto& raw : {std::string("\x08\x01", 2), std::string("\x80", 1), std::string(65537, 'x')}) {
         { std::ofstream stream(statefile, std::ios::binary); stream.write(raw.data(), raw.size()); }
-        bool rejected = false; try { idle(metadata); } catch (const std::exception&) { rejected = true; }
+        bool rejected = false; g_quiet = true;
+        try { idle(metadata); } catch (const std::exception&) { rejected = true; }
+        g_quiet = false;
         need(rejected);
     }
     std::cout << "LP self-test PASS\n";
@@ -252,7 +293,7 @@ int main(int argc, char** argv) {
         if (cmd == "claim" && argc == 3) { claim(argv[2]); return 0; }
         if (cmd == "journal" && argc == 5) { journal(argv[2], argv[3], argv[4]); return 0; }
         if (cmd == "capture" && argc == 4) { save(argv[3], *live(argv[2])); return 0; }
-        if (cmd == "table" && argc == 5) { auto m = live(argv[2]); table(*m, argv[3], argv[2]); return 0; }
+        if (cmd == "table" && argc == 4) { auto m = live(argv[2]); table(*m, argv[3], argv[2]); return 0; }
         if (cmd == "size" && argc == 4) {
             auto m = live(argv[2]); auto p = lp::FindPartition(*m, argv[3]); need(p != nullptr);
             std::cout << lp::GetPartitionSize(*m, *p) << "\n"; return 0;
@@ -268,8 +309,12 @@ int main(int argc, char** argv) {
         if (cmd == "apply" && argc == 6) {
             auto current = live(argv[2]), before = load(argv[4]), after = load(argv[5]);
             need(serial(*current) == serial(*before)); preserved(*before, *after, slot(argv[3]));
+            // Only slots 0 and 1 exist for liblp's consumers: ReadMetadata/UpdatePartitionTable
+            // map slot number to the _a/_b suffix and CHECK-abort for any other slot, so a
+            // third slot on a Virtual A/B super is never read by Android and not ours to write.
             for (uint32_t i = 0; i < 2; ++i) need(lp::UpdatePartitionTable(argv[2], *after, i));
-            need(serial(*live(argv[2])) == serial(*after)); return 0;
+            need(serial(*live(argv[2])) == serial(*after));
+            return 0;
         }
         need(false);
     } catch (const std::exception&) { std::cerr << "a9-owner-lp: invalid, unsupported, busy, or insufficient layout\n"; }
